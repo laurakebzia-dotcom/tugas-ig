@@ -390,9 +390,9 @@ async function runWorker() {
             if (isFollowing(t)) return false;
             return n === 'follow' || n === 'ikuti' || n === 'follow back' || n === 'ikuti balik' || n.startsWith('ikuti balik');
           };
-          const buttons = Array.from(document.querySelectorAll('button, div[role="button"]'));
-          const followBtn = buttons.find(b => isFollow(b.innerText));
-          const followingBtn = buttons.find(b => isFollowing(b.innerText));
+          const candidates = Array.from(document.querySelectorAll('button, div[role="button"], a[role="link"], div[role="none"] > div, header div[dir="auto"]'));
+          const followBtn = candidates.find(b => isFollow(b.innerText || b.textContent));
+          const followingBtn = candidates.find(b => isFollowing(b.innerText || b.textContent));
           return { hasFollow: !!followBtn, hasFollowing: !!followingBtn, followingText: followingBtn ? followingBtn.innerText.trim() : null, followText: followBtn ? followBtn.innerText.trim() : null };
         });
 
@@ -406,9 +406,18 @@ async function runWorker() {
             // fallback: click by evaluated handle
             await page.evaluate(() => {
               const norm = (s) => (s || '').trim().toLowerCase().replace(/\s+/g, ' ');
-              const isFollow = (t) => ['follow','ikuti','follow back','ikuti balik'].includes(norm(t));
-              const buttons = Array.from(document.querySelectorAll('button, div[role="button"]'));
-              const btn = buttons.find(b => isFollow(b.innerText));
+              const isFollowing = (t) => {
+                const n = norm(t);
+                return ['following','mengikuti','diikuti','requested','diminta','dikirim','following back','meminta'].includes(n)
+                  || n.startsWith('mengikuti') || n.startsWith('diikuti') || n.startsWith('requested') || n.startsWith('diminta');
+              };
+              const isFollow = (t) => {
+                const n = norm(t);
+                if (isFollowing(t)) return false;
+                return n === 'follow' || n === 'ikuti' || n === 'follow back' || n === 'ikuti balik' || n.startsWith('ikuti balik');
+              };
+              const candidates = Array.from(document.querySelectorAll('button, div[role="button"], a[role="link"], div[role="none"] > div, header div[dir="auto"]'));
+              const btn = candidates.find(b => isFollow(b.innerText || b.textContent));
               if (btn) btn.click();
             });
           }
@@ -449,8 +458,8 @@ async function runWorker() {
               return ['following','mengikuti','diikuti','requested','diminta','dikirim','following back','meminta'].includes(n)
                 || n.startsWith('mengikuti') || n.startsWith('diikuti') || n.startsWith('requested') || n.startsWith('diminta');
             };
-            const buttons = Array.from(document.querySelectorAll('button, div[role="button"]'));
-            const followingBtn = buttons.find(b => isFollowing(b.innerText));
+            const candidates = Array.from(document.querySelectorAll('button, div[role="button"], a[role="link"], div[role="none"] > div, header div[dir="auto"]'));
+            const followingBtn = candidates.find(b => isFollowing(b.innerText || b.textContent));
             return { hasFollowing: !!followingBtn, followingText: followingBtn ? followingBtn.innerText.trim() : null };
           });
           r.followed = after.hasFollowing;
@@ -486,20 +495,24 @@ async function runWorker() {
           }
           const diag = await page.evaluate(() => {
             const norm = (s) => (s || '').trim().replace(/\s+/g, ' ').slice(0, 60);
-            const buttons = Array.from(document.querySelectorAll('button, div[role="button"], a[role="link"]'))
-              .map(b => norm(b.innerText)).filter(Boolean).slice(0, 12);
+            const buttons = Array.from(document.querySelectorAll('button, div[role="button"], a[role="link"], header a, header button'))
+              .map(b => norm(b.innerText)).filter(Boolean).slice(0, 15);
             const body = (document.body?.innerText || '').toLowerCase();
+            const hasEditProfile = body.includes('edit profile') || body.includes('edit profil');
             return {
               url: location.href,
               title: document.title,
               buttons,
-              hasLogin: body.includes('log in') || body.includes('masuk') || body.includes('login'),
-              hasNotFound: body.includes("sorry, this page isn't available") || body.includes('halaman ini tidak tersedia') || body.includes('page isn\'t available'),
+              hasLogin: location.href.includes('/accounts/login') || ((body.includes('log in') || body.includes('masuk')) && !hasEditProfile),
+              hasNotFound: body.includes("sorry, this page isn't available") || body.includes('halaman ini tidak tersedia') || body.includes("page isn't available"),
+              hasEditProfile,
             };
-          }).catch(() => ({ url: '', title: '', buttons: [], hasLogin: false, hasNotFound: false }));
+          }).catch(() => ({ url: '', title: '', buttons: [], hasLogin: false, hasNotFound: false, hasEditProfile: false }));
           const hints = [];
+          if (diag.url) hints.push('url=' + diag.url);
           if (diag.hasLogin) hints.push('page_shows_login');
           if (diag.hasNotFound) hints.push('profile_not_found');
+          if (diag.hasEditProfile) hints.push('own_profile');
           if (diag.buttons.length) hints.push('buttons=' + diag.buttons.join('|'));
           r.error = 'NO_FOLLOW_BUTTON' + (hints.length ? ' [' + hints.join('; ') + ']' : '');
           r.pageUrl = diag.url || null;
