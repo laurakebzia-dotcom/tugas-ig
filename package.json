@@ -1,0 +1,9 @@
+{
+  "name": "tugas-ig",
+  "private": true,
+  "scripts": {
+    "postinstall": "npm --prefix ig-bot install",
+    "start": "node ig-bot/server.mjs"
+  },
+  "engines": { "node": ">=20" }
+}
