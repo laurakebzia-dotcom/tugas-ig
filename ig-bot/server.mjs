@@ -4,7 +4,7 @@ import path from 'path';
 import { chromium } from 'playwright';
 
 const PORT = Number(process.env.PORT || 8787);
-const PROFILE_BASE = '/tmp/kilo2/vnc/chrome-profile';
+const PROFILE_BASE = process.env.PROFILE_BASE || '/tmp/kilo2/vnc/chrome-profile';
 const STATE_FILE = '/tmp/kilo2/ig-bot/state.json';
 
 const state = {

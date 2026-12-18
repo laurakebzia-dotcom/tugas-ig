@@ -108,3 +108,51 @@ nohup env PORT=8787 node server.mjs > server.log 2>&1 &
 - Gunakan jeda/cadence yang wajar untuk mengurangi risiko pembatasan Instagram.
 - Bot ini otomatis berhenti saat warning keras Instagram terdeteksi.
 - `state.json` berisi log/status runtime (sudah di-ignore oleh git).
+
+## Deploy ke Fly.io
+
+File yang disiapkan: `Dockerfile`, `fly.toml`.
+
+### 1) Install flyctl dan login
+
+```bash
+curl -L https://fly.io/install.sh | sh
+fly auth login
+```
+
+### 2) Buat app + volume
+
+Edit `fly.toml` (`app = "nama-app-kamu"`), lalu:
+
+```bash
+cd ig-bot
+fly launch --no-deploy
+fly volumes create igbot_data --region sin --size 1
+```
+
+### 3) Deploy
+
+```bash
+fly deploy
+```
+
+### 4) Login PR.SOCIAL + Instagram (wajib, sekali)
+
+Bot butuh profil browser yang sudah login. Cara praktis:
+- Jalankan bot lokal/VPS dengan VNC, login PR.SOCIAL + Instagram.
+- Salin folder profil (`chrome-profile`) ke volume Fly (`/data/chrome-profile`).
+
+Alternatif: buat mesin sementara untuk login via VNC/noVNC di Fly, lalu pakai volume yang sama.
+
+### 5) Cek
+
+```bash
+fly status
+fly logs
+```
+
+Buka URL app Fly.io untuk dashboard (Start/Stop).
+
+Catatan:
+- Set `auto_stop_machines = "off"` dan `min_machines_running = 1` agar tetap jalan.
+- Profil login harus di volume persisten (`/data`).
