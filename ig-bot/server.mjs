@@ -705,7 +705,7 @@ async function checkConn(){
     lines.push('PR.SOCIAL: ' + (r.prsocial?.ok ? 'OK' : 'GAGAL') + ' - ' + (r.prsocial?.message || '-'));
     lines.push('Instagram: ' + (r.instagram?.ok ? 'OK' : 'GAGAL') + ' - ' + (r.instagram?.message || '-'));
     if (r.error) lines.push('Error: ' + r.error);
-    document.getElementById('checkResult').innerHTML = esc(lines.join('\n'))
+    document.getElementById('checkResult').innerHTML = esc(lines.join('\\n'))
       .replace('PR.SOCIAL: OK', '<span class="status-ok">PR.SOCIAL: OK</span>')
       .replace('Instagram: OK', '<span class="status-ok">Instagram: OK</span>')
       .replace('PR.SOCIAL: GAGAL', '<span class="status-bad">PR.SOCIAL: GAGAL</span>')
@@ -743,11 +743,11 @@ async function refresh(){
     document.getElementById('stopBtn').disabled = !s.running;
     document.getElementById('info').textContent =
       'Running: ' + s.running +
-      '\nStarted: ' + fmtTime(s.startedAt) +
-      '\nStopped: ' + fmtTime(s.stoppedAt) +
-      '\nStop reason: ' + (s.stopReason || '-') +
-      '\nPause: ' + s.pauseSeconds + 's setiap ' + s.pauseEvery + ' task' +
-      '\nLast: ' + (s.lastTask ? (s.lastTask.name || '-') + ' / ' + (s.lastTask.finalStatus || s.lastTask.error || s.lastTask.type || '-') : '-');
+      '\\nStarted: ' + fmtTime(s.startedAt) +
+      '\\nStopped: ' + fmtTime(s.stoppedAt) +
+      '\\nStop reason: ' + (s.stopReason || '-') +
+      '\\nPause: ' + s.pauseSeconds + 's setiap ' + s.pauseEvery + ' task' +
+      '\\nLast: ' + (s.lastTask ? (s.lastTask.name || '-') + ' / ' + (s.lastTask.finalStatus || s.lastTask.error || s.lastTask.type || '-') : '-');
     const body = document.getElementById('logBody');
     if (!s.tasks || s.tasks.length === 0) {
       body.innerHTML = '<tr><td colspan="6" class="muted">Belum ada data</td></tr>';
