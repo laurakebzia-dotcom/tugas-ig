@@ -658,8 +658,14 @@ async function api(path, opts) {
   const res = await fetch(path, Object.assign({headers:{'content-type':'application/json'}}, opts||{}));
   return res.json();
 }
-async function doStart(){ await api('/api/start',{method:'POST'}); await refresh(); }
-async function doStop(){ await api('/api/stop',{method:'POST'}); await refresh(); }
+async function doStart(){
+  try { await api('/api/start',{method:'POST'}); } catch(e) { document.getElementById('lastMessage').textContent = 'Gagal start: ' + e.message; }
+  await refresh();
+}
+async function doStop(){
+  try { await api('/api/stop',{method:'POST'}); } catch(e) { document.getElementById('lastMessage').textContent = 'Gagal stop: ' + e.message; }
+  await refresh();
+}
 function esc(s){ return String(s??'').replace(/[&<>"']/g, c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
 function fmtTime(iso){ if(!iso) return '-'; try { return new Date(iso).toLocaleString(); } catch { return iso; } }
 async function loadCookieStatus(){
@@ -677,10 +683,15 @@ async function saveCookies(){
   if (pr) body.prsocial = pr;
   if (ig) body.instagram = ig;
   if (!pr && !ig) { document.getElementById('cookieStatus').textContent = 'Tempel cookies dulu (PR.SOCIAL / Instagram).'; return false; }
-  const r = await api('/api/cookies', {method:'POST', body: JSON.stringify(body)});
-  document.getElementById('cookieStatus').textContent = r.ok ? ('Tersimpan. PR.SOCIAL: '+r.prsocial+' | Instagram: '+r.instagram) : ('Gagal: '+(r.error||'unknown'));
-  await loadCookieStatus();
-  return !!r.ok;
+  try {
+    const r = await api('/api/cookies', {method:'POST', body: JSON.stringify(body)});
+    document.getElementById('cookieStatus').textContent = r.ok ? ('Tersimpan. PR.SOCIAL: '+r.prsocial+' | Instagram: '+r.instagram) : ('Gagal: '+(r.error||'unknown'));
+    await loadCookieStatus();
+    return !!r.ok;
+  } catch(e) {
+    document.getElementById('cookieStatus').textContent = 'Gagal simpan cookies: ' + e.message;
+    return false;
+  }
 }
 async function checkConn(){
   const pr = document.getElementById('cookiesPr').value.trim();
