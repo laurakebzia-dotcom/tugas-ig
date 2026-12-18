@@ -6,7 +6,7 @@ Bot + dashboard web dalam satu file: `server.mjs`.
 - Dashboard: input cookies, **Cek Koneksi**, lalu **Start/Stop**.
 - Mengerjakan task **Follow Instagram** di PR.SOCIAL.
 - Verifikasi follow (`Follow/Ikuti` -> `Following/Mengikuti/Diikuti/Requested`) sebelum klik `Check my follow`.
-- Jeda otomatis **20 detik setiap 5 task** berhasil.
+- Jeda otomatis **20 detik setiap 1 task** berhasil (bisa diubah dengan `PAUSE_EVERY` / `PAUSE_SECONDS`).
 - Jika task kosong/habis, cek ulang tiap **20 detik** lalu lanjut otomatis saat task ada.
 - Warning keras Instagram (login wall/challenge/akun dibatasi sementara/suspicious activity) -> bot stop.
 - Warning rate-limit (`try again later` / action blocked / restrict activity) -> cancel task, skip, cooldown, lanjut.

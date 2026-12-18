@@ -7,6 +7,8 @@ const PORT = Number(process.env.PORT || 8787);
 const PROFILE_BASE = process.env.PROFILE_BASE || '/tmp/kilo2/ig-bot/chrome-profile';
 const STATE_FILE = process.env.STATE_FILE || '/tmp/kilo2/ig-bot/state.json';
 const COOKIES_FILE = process.env.COOKIES_FILE || '/tmp/kilo2/ig-bot/cookies.json';
+const PAUSE_EVERY = Math.max(1, Number(process.env.PAUSE_EVERY || 1));
+const PAUSE_SECONDS = Math.max(0, Number(process.env.PAUSE_SECONDS || 20));
 
 const state = {
   running: false,
@@ -21,8 +23,8 @@ const state = {
   errors: 0,
   lastTask: null,
   lastMessage: 'Idle',
-  pauseEvery: 5,
-  pauseSeconds: 20,
+  pauseEvery: PAUSE_EVERY,
+  pauseSeconds: PAUSE_SECONDS,
   tasks: [], // log
 };
 
@@ -34,6 +36,9 @@ function loadState() {
       Object.assign(state, saved, { running: false, stopReason: saved.stopReason || 'Server restarted' });
     }
   } catch {}
+  // always apply current code/env pause settings
+  state.pauseEvery = PAUSE_EVERY;
+  state.pauseSeconds = PAUSE_SECONDS;
 }
 function saveState() {
   try { fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2)); } catch {}
@@ -499,23 +504,40 @@ async function runWorker() {
               .map(b => norm(b.innerText)).filter(Boolean).slice(0, 15);
             const body = (document.body?.innerText || '').toLowerCase();
             const hasEditProfile = body.includes('edit profile') || body.includes('edit profil');
+            const hasLoggedOutFooter = body.includes('meta verified') && body.includes('instagram lite') && body.includes('privacy') && body.includes('terms');
+            const hasLoginText = body.includes('log in') || body.includes('sign up') || body.includes('masuk') || body.includes('daftar');
             return {
               url: location.href,
               title: document.title,
               buttons,
-              hasLogin: location.href.includes('/accounts/login') || ((body.includes('log in') || body.includes('masuk')) && !hasEditProfile),
+              hasLogin: location.href.includes('/accounts/login') || ((hasLoginText) && !hasEditProfile),
+              hasLoggedOutFooter,
               hasNotFound: body.includes("sorry, this page isn't available") || body.includes('halaman ini tidak tersedia') || body.includes("page isn't available"),
               hasEditProfile,
             };
-          }).catch(() => ({ url: '', title: '', buttons: [], hasLogin: false, hasNotFound: false, hasEditProfile: false }));
+          }).catch(() => ({ url: '', title: '', buttons: [], hasLogin: false, hasLoggedOutFooter: false, hasNotFound: false, hasEditProfile: false }));
           const hints = [];
           if (diag.url) hints.push('url=' + diag.url);
           if (diag.hasLogin) hints.push('page_shows_login');
+          if (diag.hasLoggedOutFooter) hints.push('logged_out_footer');
           if (diag.hasNotFound) hints.push('profile_not_found');
           if (diag.hasEditProfile) hints.push('own_profile');
           if (diag.buttons.length) hints.push('buttons=' + diag.buttons.join('|'));
-          r.error = 'NO_FOLLOW_BUTTON' + (hints.length ? ' [' + hints.join('; ') + ']' : '');
+          const igNotLoggedIn = diag.hasLogin || diag.hasLoggedOutFooter;
+          r.error = (igNotLoggedIn ? 'IG_NOT_LOGGED_IN' : 'NO_FOLLOW_BUTTON') + (hints.length ? ' [' + hints.join('; ') + ']' : '');
           r.pageUrl = diag.url || null;
+          if (igNotLoggedIn) {
+            // stop the bot so user fixes IG cookies
+            state.errors++;
+            state.running = false;
+            state.stopReason = 'Instagram session not logged in (cookies invalid/expired). Update Instagram cookies then Start again.';
+            state.lastMessage = `Stopped: ${state.stopReason}`;
+            logTask({ type: 'warning_stop', ...r });
+            saveState();
+            await context.close().catch(()=>{});
+            cleanupProfile(profile);
+            break;
+          }
         }
 
         // check on pr.social
