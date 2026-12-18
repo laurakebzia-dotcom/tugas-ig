@@ -4,9 +4,9 @@ import path from 'path';
 import { chromium } from 'playwright';
 
 const PORT = Number(process.env.PORT || 8787);
-const PROFILE_BASE = process.env.PROFILE_BASE || '/tmp/kilo2/vnc/chrome-profile';
+const PROFILE_BASE = process.env.PROFILE_BASE || '/tmp/kilo2/ig-bot/chrome-profile';
 const STATE_FILE = process.env.STATE_FILE || '/tmp/kilo2/ig-bot/state.json';
-const COOKIES_FILE = process.env.COOKIES_FILE || '';
+const COOKIES_FILE = process.env.COOKIES_FILE || '/tmp/kilo2/ig-bot/cookies.json';
 
 const state = {
   running: false,
@@ -48,7 +48,11 @@ function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
 function copyProfile() {
   const profile = `/tmp/kilo2/profile-igbot-${Date.now()}-${Math.random().toString(36).slice(2,7)}`;
-  fs.cpSync(PROFILE_BASE, profile, { recursive: true });
+  if (fs.existsSync(PROFILE_BASE)) {
+    fs.cpSync(PROFILE_BASE, profile, { recursive: true });
+  } else {
+    fs.mkdirSync(profile, { recursive: true });
+  }
   for (const f of ['SingletonLock','SingletonSocket','SingletonCookie','lockfile']) {
     try { fs.rmSync(path.join(profile, f)); } catch {}
   }
@@ -58,40 +62,112 @@ function cleanupProfile(profile) {
   try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
 }
 
-function loadCookiesFromFile() {
-  if (!COOKIES_FILE) return [];
-  try {
-    const raw = JSON.parse(fs.readFileSync(COOKIES_FILE, 'utf8'));
-    const arr = Array.isArray(raw) ? raw : (raw.cookies || []);
-    return arr.map(c => {
-      const sameSiteMap = { '-1': 'None', '0': 'Lax', '1': 'Strict', '2': 'None' };
-      let sameSite = c.sameSite;
-      if (typeof sameSite === 'number') sameSite = sameSiteMap[String(sameSite)] || 'Lax';
-      if (!['Lax','Strict','None'].includes(sameSite)) sameSite = 'Lax';
-      const cookie = {
-        name: c.name,
-        value: c.value,
-        domain: c.domain || c.host || '.instagram.com',
-        path: c.path || '/',
-        httpOnly: !!c.httpOnly,
-        secure: !!c.secure,
-        sameSite,
-      };
-      // Playwright expects expires in seconds since epoch
-      if (c.expires && Number(c.expires) > 0) {
-        cookie.expires = Number(c.expires);
-      } else if (c.expires_utc && Number(c.expires_utc) > 0) {
-        // Chrome stores microseconds since 1601-01-01
-        const us = Number(c.expires_utc);
-        const unixSeconds = (us / 1000000) - 11644473600;
-        if (unixSeconds > 0) cookie.expires = Math.floor(unixSeconds);
-      }
-      return cookie;
-    }).filter(c => c.name && typeof c.value === 'string');
-  } catch (e) {
-    console.error('Failed to load cookies file:', e.message);
+function normalizeCookie(c) {
+  const sameSiteMap = { '-1': 'None', '0': 'Lax', '1': 'Strict', '2': 'None', 'no_restriction': 'None', 'lax': 'Lax', 'strict': 'Strict', 'none': 'None' };
+  let sameSite = c.sameSite ?? c.same_site;
+  if (typeof sameSite === 'number') sameSite = sameSiteMap[String(sameSite)] || 'Lax';
+  if (typeof sameSite === 'string') sameSite = sameSiteMap[sameSite.toLowerCase()] || (['Lax','Strict','None'].includes(sameSite) ? sameSite : 'Lax');
+  if (!['Lax','Strict','None'].includes(sameSite)) sameSite = 'Lax';
+  const domain = c.domain || c.host || c.Domain || '';
+  const cookie = {
+    name: c.name || c.Name,
+    value: c.value ?? c.Value ?? '',
+    domain: domain,
+    path: c.path || c.Path || '/',
+    httpOnly: !!(c.httpOnly ?? c.httponly ?? c.HttpOnly),
+    secure: !!(c.secure ?? c.Secure),
+    sameSite,
+  };
+  if (c.expires && Number(c.expires) > 0) {
+    cookie.expires = Number(c.expires);
+  } else if (c.expires_utc && Number(c.expires_utc) > 0) {
+    const us = Number(c.expires_utc);
+    const unixSeconds = (us / 1000000) - 11644473600;
+    if (unixSeconds > 0) cookie.expires = Math.floor(unixSeconds);
+  } else if (c.expirationDate && Number(c.expirationDate) > 0) {
+    cookie.expires = Math.floor(Number(c.expirationDate));
+  }
+  if (!cookie.domain || !cookie.name) return null;
+  return cookie;
+}
+
+function parseCookieInput(input, defaultDomain) {
+  if (!input) return [];
+  if (Array.isArray(input)) return input.map(normalizeCookie).filter(Boolean);
+  if (typeof input === 'object') {
+    if (Array.isArray(input.cookies)) return input.cookies.map(normalizeCookie).filter(Boolean);
     return [];
   }
+  const s = String(input).trim();
+  if (!s) return [];
+  // JSON array/object
+  if (s.startsWith('[') || s.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(s);
+      const arr = Array.isArray(parsed) ? parsed : (parsed.cookies || []);
+      return arr.map(normalizeCookie).filter(Boolean);
+    } catch {}
+  }
+  // Netscape cookie lines or "name=value; name2=value2" header
+  const cookies = [];
+  const lines = s.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const isNetscape = lines.some(l => l.includes('\t') && !l.startsWith('#'));
+  if (isNetscape) {
+    for (const line of lines) {
+      if (line.startsWith('#')) continue;
+      const parts = line.split('\t');
+      if (parts.length >= 7) {
+        const [domain, , path, secure, expires, name, ...rest] = parts;
+        cookies.push(normalizeCookie({ domain, path, secure: secure === 'TRUE', expires: Number(expires), name, value: rest.join('\t') }));
+      }
+    }
+    return cookies.filter(Boolean);
+  }
+  // header style: name=value; name2=value2
+  if (s.includes('=') && !s.includes('\n')) {
+    for (const part of s.split(';')) {
+      const idx = part.indexOf('=');
+      if (idx === -1) continue;
+      const name = part.slice(0, idx).trim();
+      const value = part.slice(idx + 1).trim();
+      if (!name) continue;
+      cookies.push(normalizeCookie({ name, value, domain: defaultDomain, path: '/', secure: true, httpOnly: false, sameSite: 'Lax' }));
+    }
+  }
+  return cookies.filter(Boolean);
+}
+
+function readCookieStore() {
+  try {
+    if (!fs.existsSync(COOKIES_FILE)) return { prsocial: [], instagram: [] };
+    const raw = JSON.parse(fs.readFileSync(COOKIES_FILE, 'utf8'));
+    // support old combined array format
+    if (Array.isArray(raw)) {
+      const prsocial = raw.filter(c => (c.domain||c.host||'').includes('pr.social')).map(normalizeCookie).filter(Boolean);
+      const instagram = raw.filter(c => (c.domain||c.host||'').includes('instagram')).map(normalizeCookie).filter(Boolean);
+      return { prsocial, instagram };
+    }
+    return {
+      prsocial: parseCookieInput(raw.prsocial || raw.prSocial || raw.pr || [], 'pr.social'),
+      instagram: parseCookieInput(raw.instagram || raw.ig || [], '.instagram.com'),
+    };
+  } catch (e) {
+    return { prsocial: [], instagram: [] };
+  }
+}
+
+function saveCookieStore(store) {
+  fs.mkdirSync(path.dirname(COOKIES_FILE), { recursive: true });
+  fs.writeFileSync(COOKIES_FILE, JSON.stringify({
+    prsocial: store.prsocial || [],
+    instagram: store.instagram || [],
+    savedAt: new Date().toISOString(),
+  }, null, 2));
+}
+
+function loadCookiesFromFile() {
+  const store = readCookieStore();
+  return [...(store.prsocial || []), ...(store.instagram || [])];
 }
 
 async function applyCookies(context) {
@@ -492,6 +568,7 @@ function htmlPage() {
   button{border:0;border-radius:8px;padding:10px 16px;font-weight:700;cursor:pointer;font-size:14px}
   .start{background:#2ea043;color:#fff}
   .stop{background:#d73a49;color:#fff}
+  .secondary{background:#334a63;color:#fff}
   button:disabled{opacity:.5;cursor:not-allowed}
   .pill{display:inline-block;padding:6px 10px;border-radius:999px;font-size:13px;font-weight:700}
   .running{background:#1f6f3a;color:#d7ffe5}
@@ -507,12 +584,43 @@ function htmlPage() {
   .warn{color:#ffb86b}
   a{color:#7cc4ff}
   .muted{color:#9fb0c4}
+  textarea{width:100%;min-height:120px;background:#0f141a;color:#e8eef5;border:1px solid #334355;border-radius:8px;padding:10px;font:12px ui-monospace,SFMono-Regular,Menlo,monospace;box-sizing:border-box;resize:vertical}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  @media (max-width:800px){.two{grid-template-columns:1fr}}
+  .status-ok{color:#7ee787;font-weight:700}
+  .status-bad{color:#ff9b9b;font-weight:700}
+  .hint{font-size:12px;color:#9fb0c4;margin-top:6px}
 </style>
 </head>
 <body>
 <div class="wrap">
   <h1>IG Follow Bot — PR.SOCIAL</h1>
-  <div class="sub">Follow task Instagram saja. Verifikasi follow (tombol Following/Diikuti) sebelum Check. Jeda 20 detik setiap 5 task. Berhenti otomatis jika Instagram error/peringatan.</div>
+  <div class="sub">Login pakai cookies saja (tanpa browser/VNC). Masukkan cookies PR.SOCIAL dan Instagram, cek koneksi, lalu Start.</div>
+
+  <div class="card" style="margin-bottom:16px">
+    <div class="label" style="margin-bottom:10px">1. Cookies</div>
+    <div class="two">
+      <div>
+        <div class="muted" style="margin-bottom:6px">Cookies PR.SOCIAL (pr.social)</div>
+        <textarea id="cookiesPr" placeholder='Tempel JSON cookies PR.SOCIAL. Contoh:
+[{"name":"token","value":"...","domain":"pr.social","path":"/","secure":true,"httpOnly":true}]'></textarea>
+        <div class="hint">Format: JSON array / Netscape / header <span class="mono">name=value; ...</span></div>
+      </div>
+      <div>
+        <div class="muted" style="margin-bottom:6px">Cookies Instagram</div>
+        <textarea id="cookiesIg" placeholder='Tempel JSON cookies Instagram. Contoh:
+[{"name":"sessionid","value":"...","domain":".instagram.com","path":"/"}]'></textarea>
+        <div class="hint">Wajib ada <span class="mono">sessionid</span> (dan biasanya <span class="mono">csrftoken</span>, <span class="mono">ds_user_id</span>).</div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:10px;margin-bottom:0">
+      <button class="secondary" onclick="saveCookies()">Simpan Cookies</button>
+      <button class="secondary" onclick="checkConn()">Cek Koneksi</button>
+      <button class="start" onclick="checkAndStart()">Cek Koneksi &amp; Start</button>
+      <span id="cookieStatus" class="muted">-</span>
+    </div>
+    <div id="checkResult" class="mono" style="margin-top:10px;white-space:pre-wrap;color:#cdd9e5">Belum dicek.</div>
+  </div>
 
   <div class="row">
     <span id="statusPill" class="pill stopped">STOPPED</span>
@@ -554,6 +662,59 @@ async function doStart(){ await api('/api/start',{method:'POST'}); await refresh
 async function doStop(){ await api('/api/stop',{method:'POST'}); await refresh(); }
 function esc(s){ return String(s??'').replace(/[&<>"']/g, c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
 function fmtTime(iso){ if(!iso) return '-'; try { return new Date(iso).toLocaleString(); } catch { return iso; } }
+async function loadCookieStatus(){
+  try {
+    const s = await api('/api/cookies-status');
+    document.getElementById('cookieStatus').textContent = 'Tersimpan: PR.SOCIAL ' + s.prsocial.count + ' cookie | Instagram ' + s.instagram.count + ' cookie (' + (s.file || '-') + ')';
+  } catch (e) {
+    document.getElementById('cookieStatus').textContent = 'Gagal baca status cookie';
+  }
+}
+async function saveCookies(){
+  const pr = document.getElementById('cookiesPr').value.trim();
+  const ig = document.getElementById('cookiesIg').value.trim();
+  const body = {};
+  if (pr) body.prsocial = pr;
+  if (ig) body.instagram = ig;
+  if (!pr && !ig) { document.getElementById('cookieStatus').textContent = 'Tempel cookies dulu (PR.SOCIAL / Instagram).'; return false; }
+  const r = await api('/api/cookies', {method:'POST', body: JSON.stringify(body)});
+  document.getElementById('cookieStatus').textContent = r.ok ? ('Tersimpan. PR.SOCIAL: '+r.prsocial+' | Instagram: '+r.instagram) : ('Gagal: '+(r.error||'unknown'));
+  await loadCookieStatus();
+  return !!r.ok;
+}
+async function checkConn(){
+  const pr = document.getElementById('cookiesPr').value.trim();
+  const ig = document.getElementById('cookiesIg').value.trim();
+  if (pr || ig) await saveCookies();
+  document.getElementById('checkResult').textContent = 'Mengecek koneksi (membuka PR.SOCIAL + Instagram dengan cookies)...';
+  try {
+    const r = await api('/api/check', {method:'POST', body:'{}'});
+    const lines = [];
+    lines.push('Cookies loaded: ' + (r.cookiesLoaded ?? 0));
+    lines.push('PR.SOCIAL: ' + (r.prsocial?.ok ? 'OK' : 'GAGAL') + ' - ' + (r.prsocial?.message || '-'));
+    lines.push('Instagram: ' + (r.instagram?.ok ? 'OK' : 'GAGAL') + ' - ' + (r.instagram?.message || '-'));
+    if (r.error) lines.push('Error: ' + r.error);
+    document.getElementById('checkResult').innerHTML = esc(lines.join('\n'))
+      .replace('PR.SOCIAL: OK', '<span class="status-ok">PR.SOCIAL: OK</span>')
+      .replace('Instagram: OK', '<span class="status-ok">Instagram: OK</span>')
+      .replace('PR.SOCIAL: GAGAL', '<span class="status-bad">PR.SOCIAL: GAGAL</span>')
+      .replace('Instagram: GAGAL', '<span class="status-bad">Instagram: GAGAL</span>');
+    return r;
+  } catch (e) {
+    document.getElementById('checkResult').textContent = 'Gagal cek: ' + e.message;
+    return { ok:false, error: e.message };
+  }
+}
+async function checkAndStart(){
+  const r = await checkConn();
+  if (r && r.ok) {
+    await doStart();
+    document.getElementById('lastMessage').textContent = 'Koneksi OK. Bot distart.';
+  } else {
+    document.getElementById('lastMessage').textContent = 'Koneksi belum OK. Bot tidak distart.';
+  }
+  await refresh();
+}
 async function refresh(){
   try {
     const s = await api('/api/status');
@@ -571,11 +732,11 @@ async function refresh(){
     document.getElementById('stopBtn').disabled = !s.running;
     document.getElementById('info').textContent =
       'Running: ' + s.running +
-      '\\nStarted: ' + fmtTime(s.startedAt) +
-      '\\nStopped: ' + fmtTime(s.stoppedAt) +
-      '\\nStop reason: ' + (s.stopReason || '-') +
-      '\\nPause: ' + s.pauseSeconds + 's setiap ' + s.pauseEvery + ' task' +
-      '\\nLast: ' + (s.lastTask ? (s.lastTask.name || '-') + ' / ' + (s.lastTask.finalStatus || s.lastTask.error || s.lastTask.type || '-') : '-');
+      '\nStarted: ' + fmtTime(s.startedAt) +
+      '\nStopped: ' + fmtTime(s.stoppedAt) +
+      '\nStop reason: ' + (s.stopReason || '-') +
+      '\nPause: ' + s.pauseSeconds + 's setiap ' + s.pauseEvery + ' task' +
+      '\nLast: ' + (s.lastTask ? (s.lastTask.name || '-') + ' / ' + (s.lastTask.finalStatus || s.lastTask.error || s.lastTask.type || '-') : '-');
     const body = document.getElementById('logBody');
     if (!s.tasks || s.tasks.length === 0) {
       body.innerHTML = '<tr><td colspan="6" class="muted">Belum ada data</td></tr>';
@@ -596,11 +757,84 @@ async function refresh(){
     document.getElementById('lastMessage').textContent = 'Gagal refresh: ' + e.message;
   }
 }
+loadCookieStatus();
 refresh();
 setInterval(refresh, 3000);
 </script>
 </body>
 </html>`;
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let data = '';
+    req.on('data', chunk => { data += chunk; if (data.length > 5_000_000) { reject(new Error('body too large')); req.destroy(); } });
+    req.on('end', () => resolve(data));
+    req.on('error', reject);
+  });
+}
+
+async function checkConnection() {
+  const profile = copyProfile();
+  let context;
+  const result = { ok: false, prsocial: { ok: false, message: '' }, instagram: { ok: false, message: '' }, cookiesLoaded: 0 };
+  try {
+    context = await chromium.launchPersistentContext(profile, {
+      headless: true, ignoreHTTPSErrors: true, viewport: { width: 1280, height: 900 },
+      args: ['--no-sandbox','--disable-dev-shm-usage'],
+    });
+    result.cookiesLoaded = await applyCookies(context);
+    const page = context.pages()[0] || await context.newPage();
+
+    // Check PR.SOCIAL
+    try {
+      await page.goto('https://pr.social/dashboard', { waitUntil: 'load', timeout: 30000 });
+      await page.waitForTimeout(3000);
+      const pr = await page.evaluate(() => ({ url: location.href, title: document.title, body: (document.body?.innerText||'').slice(0,500) }));
+      const loggedIn = !pr.url.includes('/login') && (pr.title.includes('Dashboard') || pr.body.includes('Dashboard') || pr.body.includes('Tasks') || pr.body.includes('Wallet'));
+      result.prsocial = { ok: loggedIn, message: loggedIn ? `Login OK (${pr.title || pr.url})` : `Belum login (${pr.url})`, url: pr.url, title: pr.title };
+    } catch (e) {
+      result.prsocial = { ok: false, message: 'Error: ' + e.message.slice(0,150) };
+    }
+
+    // Check Instagram
+    try {
+      await page.goto('https://www.instagram.com/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+      await page.waitForTimeout(5000);
+      const ig = await page.evaluate(() => {
+        const text = (document.body?.innerText || '').slice(0,1000).toLowerCase();
+        const loggedOut = location.href.includes('/accounts/login') || text.includes('log in') && text.includes('sign up') && !text.includes('home');
+        const hasHome = text.includes('home') || !!document.querySelector('svg[aria-label="Home"]') || !!document.querySelector('a[href="/direct/inbox/"]');
+        return { url: location.href, title: document.title, loggedOut, hasHome, sample: text.slice(0,200) };
+      });
+      const loggedIn = !ig.loggedOut && (ig.hasHome || (!ig.url.includes('/accounts/login')));
+      // stronger: check profile
+      let username = null;
+      if (loggedIn) {
+        try {
+          const info = await page.evaluate(() => {
+            const nextData = document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__')?.textContent;
+            if (nextData) {
+              try { const d = JSON.parse(nextData); const s = JSON.stringify(d.__DEFAULT_SCOPE__||{}); const m=s.match(/"uniqueId"\s*:\s*"([^"]+)"/); if(m) return m[1]; } catch {}
+            }
+            return null;
+          });
+          username = info;
+        } catch {}
+      }
+      result.instagram = { ok: loggedIn, message: loggedIn ? `Login OK${username ? ' (@'+username+')' : ''}` : `Belum login (${ig.url})`, url: ig.url, username };
+    } catch (e) {
+      result.instagram = { ok: false, message: 'Error: ' + e.message.slice(0,150) };
+    }
+
+    result.ok = result.prsocial.ok && result.instagram.ok;
+  } catch (e) {
+    result.error = e.message;
+  } finally {
+    try { if (context) await context.close(); } catch {}
+    cleanupProfile(profile);
+  }
+  return result;
 }
 
 const server = http.createServer(async (req, res) => {
@@ -614,6 +848,32 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && url.pathname === '/api/status') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify(state));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/cookies-status') {
+      const store = readCookieStore();
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        prsocial: { count: (store.prsocial||[]).length, names: (store.prsocial||[]).map(c=>c.name) },
+        instagram: { count: (store.instagram||[]).length, names: (store.instagram||[]).map(c=>c.name) },
+        file: COOKIES_FILE,
+      }));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/api/cookies') {
+      const body = JSON.parse(await readBody(req) || '{}');
+      const store = readCookieStore();
+      if (body.prsocial !== undefined) store.prsocial = parseCookieInput(body.prsocial, 'pr.social');
+      if (body.instagram !== undefined) store.instagram = parseCookieInput(body.instagram, '.instagram.com');
+      saveCookieStore(store);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, prsocial: store.prsocial.length, instagram: store.instagram.length }));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/api/check') {
+      const result = await checkConnection();
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(result));
       return;
     }
     if (req.method === 'POST' && url.pathname === '/api/start') {

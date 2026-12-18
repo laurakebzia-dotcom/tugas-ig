@@ -2,157 +2,157 @@
 
 Bot + dashboard web dalam satu file: `server.mjs`.
 
-Fungsi:
+- Login **pakai cookies saja** (PR.SOCIAL + Instagram), tanpa VNC.
+- Dashboard: input cookies, **Cek Koneksi**, lalu **Start/Stop**.
 - Mengerjakan task **Follow Instagram** di PR.SOCIAL.
-- Verifikasi follow (tombol `Follow/Ikuti` berubah ke `Following/Mengikuti/Diikuti/Requested`) sebelum klik `Check my follow`.
-- Dashboard web dengan tombol **Start/Stop** + log tracking.
+- Verifikasi follow (`Follow/Ikuti` -> `Following/Mengikuti/Diikuti/Requested`) sebelum klik `Check my follow`.
 - Jeda otomatis **20 detik setiap 5 task** berhasil.
 - Jika task kosong/habis, cek ulang tiap **20 detik** lalu lanjut otomatis saat task ada.
-- Stop otomatis pada warning keras Instagram (login wall / challenge / akun dibatasi sementara / suspicious activity).
-- Untuk warning rate-limit (`try again later` / action blocked / restrict activity), bot cancel task, skip, cooldown, lalu lanjut.
+- Warning keras Instagram (login wall/challenge/akun dibatasi sementara/suspicious activity) -> bot stop.
+- Warning rate-limit (`try again later` / action blocked / restrict activity) -> cancel task, skip, cooldown, lanjut.
 
 ## Dependensi
 
 - Node.js 18+ (disarankan 20+)
 - NPM
 - Playwright (`playwright`)
-- Browser Chromium untuk Playwright
-- Profil browser Chromium yang sudah login ke PR.SOCIAL dan Instagram (`chrome-profile`)
+- Chromium Playwright
 
-## Instalasi (Linux / Ubuntu / Debian)
-
-```bash
-# 1) install Node.js (contoh Ubuntu/Debian)
-sudo apt update
-sudo apt install -y nodejs npm
-
-# 2) siapkan folder project
-mkdir -p ig-bot && cd ig-bot
-# salin server.mjs ke folder ini
-
-# 3) install playwright
-npm init -y
-npm i playwright
-
-# 4) install browser chromium + dependency sistem
-npx playwright install chromium
-sudo npx playwright install-deps chromium
-```
-
-## Instalasi (Termux)
-
-> Catatan: Playwright Chromium tidak selalu tersedia native di Termux. Jalankan di distro Linux di dalam Termux (proot-distro) untuk hasil paling stabil.
+## Instalasi di proot Ubuntu (Termux) — lengkap
 
 ```bash
-# 1) update Termux
-pkg update -y && pkg upgrade -y
-pkg install -y proot-distro
+# 1) Di Termux (Android)
+pkg update -y
+pkg install -y proot-distro git
 
-# 2) install Ubuntu di Termux
+# 2) Install & masuk Ubuntu
 proot-distro install ubuntu
 proot-distro login ubuntu
 
-# 3) di dalam Ubuntu (proot)
+# 3) Di dalam Ubuntu (proot)
 apt update
-apt install -y nodejs npm curl
-mkdir -p ~/ig-bot && cd ~/ig-bot
-# salin server.mjs ke folder ini
+apt install -y nodejs npm git ca-certificates
 
-npm init -y
+# 4) Ambil kode bot
+git clone https://github.com/laurakebzia-dotcom/tugas-ig.git
+cd tugas-ig/ig-bot
+
+# 5) Install dependency Node
+npm install
 npm i playwright
+
+# 6) Install Chromium untuk Playwright + dependency sistem
 npx playwright install chromium
 npx playwright install-deps chromium
 ```
 
-Jika Chromium Playwright gagal di perangkat Anda, alternatif: jalankan bot di VPS/Linux PC, lalu buka dashboard lewat browser Termux.
-
-## Profil Login (wajib)
-
-Bot memakai profil Chrome/Chromium yang sudah login:
-- PR.SOCIAL
-- Instagram (akun yang terhubung ke PR.SOCIAL)
-
-Default path profil di kode: `/tmp/kilo2/vnc/chrome-profile`
-
-Ubah path ini di `server.mjs` jika profil Anda berbeda:
-
-```js
-const PROFILE_BASE = '/tmp/kilo2/vnc/chrome-profile';
-```
-
-Cara mudah: login PR.SOCIAL dan Instagram di browser Chromium dengan `--user-data-dir=/path/profil`, lalu pakai path itu sebagai `PROFILE_BASE`.
-
-## Menjalankan
+Jika `npx playwright install-deps` butuh sudo:
 
 ```bash
-cd ig-bot
+apt install -y sudo
+sudo npx playwright install-deps chromium
+```
+
+## Menjalankan bot
+
+```bash
+cd ~/tugas-ig/ig-bot
 PORT=8787 node server.mjs
 ```
 
-Buka dashboard:
+Lalu buka dashboard di browser:
 
 ```text
 http://localhost:8787
 ```
 
-Tekan **Start** untuk mulai, **Stop** untuk berhenti.
+## Login pakai cookies (wajib)
 
-## Menjalankan di background (opsional)
+1. Buka dashboard `http://localhost:8787`.
+2. Tempel **cookies PR.SOCIAL** dan **cookies Instagram** (format JSON array).
+3. Klik **Simpan Cookies**.
+4. Klik **Cek Koneksi** (bot akan membuka PR.SOCIAL + Instagram pakai cookies).
+5. Jika keduanya `OK`, klik **Start** (atau tombol **Cek Koneksi & Start**).
+
+Cookies disimpan lokal di file `COOKIES_FILE` (default: `/tmp/kilo2/ig-bot/cookies.json`). Jangan commit/share file cookies.
+
+### Format cookies yang diterima
+
+JSON array (disarankan):
+
+```json
+[
+  {
+    "name": "sessionid",
+    "value": "...",
+    "domain": ".instagram.com",
+    "path": "/",
+    "secure": true,
+    "httpOnly": true,
+    "sameSite": "None"
+  }
+]
+```
+
+Juga menerima format Netscape cookie file atau header `name=value; name2=value2`.
+
+### Cookies yang dibutuhkan
+
+- **PR.SOCIAL**: cookie login yang aktif (contoh: `token`, `kd`/session sesuai akun Anda).
+- **Instagram**: minimal `sessionid` (biasanya juga `csrftoken`, `ds_user_id`, `mid`, `ig_did`).
+
+Cara ambil: login di browser biasa, lalu export cookies dengan extension cookie exporter (format JSON), atau ambil dari DevTools.
+
+## Variabel environment (opsional)
+
+```bash
+PORT=8787 \
+COOKIES_FILE=/data/cookies.json \
+STATE_FILE=/data/state.json \
+PROFILE_BASE=/data/chrome-profile \
+node server.mjs
+```
+
+- `PORT`: port dashboard (default `8787`)
+- `COOKIES_FILE`: lokasi simpan cookies (default `/tmp/kilo2/ig-bot/cookies.json`)
+- `STATE_FILE`: lokasi state/log runtime (default `/tmp/kilo2/ig-bot/state.json`)
+- `PROFILE_BASE`: profil browser dasar opsional (default `/tmp/kilo2/ig-bot/chrome-profile`)
+
+## Jalankan di background (opsional)
 
 ```bash
 nohup env PORT=8787 node server.mjs > server.log 2>&1 &
+tail -f server.log
 ```
 
-## Catatan
+Stop:
 
-- Gunakan jeda/cadence yang wajar untuk mengurangi risiko pembatasan Instagram.
-- Bot ini otomatis berhenti saat warning keras Instagram terdeteksi.
-- `state.json` berisi log/status runtime (sudah di-ignore oleh git).
+```bash
+pkill -f "node server.mjs"
+```
 
 ## Deploy ke Fly.io
 
-File yang disiapkan: `Dockerfile`, `fly.toml`.
-
-### 1) Install flyctl dan login
+File: `Dockerfile`, `fly.toml`.
 
 ```bash
 curl -L https://fly.io/install.sh | sh
 fly auth login
-```
-
-### 2) Buat app + volume
-
-Edit `fly.toml` (`app = "nama-app-kamu"`), lalu:
-
-```bash
 cd ig-bot
+# edit fly.toml: app = "nama-app-kamu"
 fly launch --no-deploy
 fly volumes create igbot_data --region sin --size 1
-```
-
-### 3) Deploy
-
-```bash
 fly deploy
 ```
 
-### 4) Login PR.SOCIAL + Instagram (wajib, sekali)
-
-Bot butuh profil browser yang sudah login. Cara praktis:
-- Jalankan bot lokal/VPS dengan VNC, login PR.SOCIAL + Instagram.
-- Salin folder profil (`chrome-profile`) ke volume Fly (`/data/chrome-profile`).
-
-Alternatif: buat mesin sementara untuk login via VNC/noVNC di Fly, lalu pakai volume yang sama.
-
-### 5) Cek
-
-```bash
-fly status
-fly logs
-```
-
-Buka URL app Fly.io untuk dashboard (Start/Stop).
+Setelah deploy, buka URL app Fly.io, masukkan cookies PR.SOCIAL + Instagram di dashboard, lalu **Cek Koneksi & Start**.
 
 Catatan:
-- Set `auto_stop_machines = "off"` dan `min_machines_running = 1` agar tetap jalan.
-- Profil login harus di volume persisten (`/data`).
+- `auto_stop_machines = "off"` dan `min_machines_running = 1` agar tetap jalan.
+- Simpan cookies/state di volume (`/data`) lewat env `COOKIES_FILE`/`STATE_FILE` bila perlu.
+
+## Catatan penting
+
+- Gunakan jeda/cadence wajar untuk mengurangi risiko pembatasan Instagram.
+- Jika PR.SOCIAL logout / cookies expired, update cookies dari dashboard lalu cek koneksi lagi.
+- Jangan commit cookies/token ke GitHub.
