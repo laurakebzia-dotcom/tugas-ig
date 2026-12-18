@@ -1,3 +1,5 @@
 node_modules
 server.log
 state.json
+cookies.json
+cookies*.json

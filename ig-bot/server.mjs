@@ -5,7 +5,8 @@ import { chromium } from 'playwright';
 
 const PORT = Number(process.env.PORT || 8787);
 const PROFILE_BASE = process.env.PROFILE_BASE || '/tmp/kilo2/vnc/chrome-profile';
-const STATE_FILE = '/tmp/kilo2/ig-bot/state.json';
+const STATE_FILE = process.env.STATE_FILE || '/tmp/kilo2/ig-bot/state.json';
+const COOKIES_FILE = process.env.COOKIES_FILE || '';
 
 const state = {
   running: false,
@@ -55,6 +56,50 @@ function copyProfile() {
 }
 function cleanupProfile(profile) {
   try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
+}
+
+function loadCookiesFromFile() {
+  if (!COOKIES_FILE) return [];
+  try {
+    const raw = JSON.parse(fs.readFileSync(COOKIES_FILE, 'utf8'));
+    const arr = Array.isArray(raw) ? raw : (raw.cookies || []);
+    return arr.map(c => {
+      const sameSiteMap = { '-1': 'None', '0': 'Lax', '1': 'Strict', '2': 'None' };
+      let sameSite = c.sameSite;
+      if (typeof sameSite === 'number') sameSite = sameSiteMap[String(sameSite)] || 'Lax';
+      if (!['Lax','Strict','None'].includes(sameSite)) sameSite = 'Lax';
+      const cookie = {
+        name: c.name,
+        value: c.value,
+        domain: c.domain || c.host || '.instagram.com',
+        path: c.path || '/',
+        httpOnly: !!c.httpOnly,
+        secure: !!c.secure,
+        sameSite,
+      };
+      // Playwright expects expires in seconds since epoch
+      if (c.expires && Number(c.expires) > 0) {
+        cookie.expires = Number(c.expires);
+      } else if (c.expires_utc && Number(c.expires_utc) > 0) {
+        // Chrome stores microseconds since 1601-01-01
+        const us = Number(c.expires_utc);
+        const unixSeconds = (us / 1000000) - 11644473600;
+        if (unixSeconds > 0) cookie.expires = Math.floor(unixSeconds);
+      }
+      return cookie;
+    }).filter(c => c.name && typeof c.value === 'string');
+  } catch (e) {
+    console.error('Failed to load cookies file:', e.message);
+    return [];
+  }
+}
+
+async function applyCookies(context) {
+  const cookies = loadCookiesFromFile();
+  if (cookies.length > 0) {
+    await context.addCookies(cookies);
+  }
+  return cookies.length;
 }
 
 async function detectInstagramWarning(page) {
@@ -160,6 +205,7 @@ async function runWorker() {
         headless: true, ignoreHTTPSErrors: true, viewport: { width: 1280, height: 900 },
         args: ['--no-sandbox','--disable-dev-shm-usage'],
       });
+      await applyCookies(context);
       const page = context.pages()[0] || await context.newPage();
 
       // fetch tasks
