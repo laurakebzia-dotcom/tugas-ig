@@ -380,8 +380,16 @@ async function runWorker() {
 
         const followResult = await page.evaluate(() => {
           const norm = (s) => (s || '').trim().toLowerCase().replace(/\s+/g, ' ');
-          const isFollow = (t) => ['follow', 'ikuti', 'follow back', 'ikuti balik'].includes(norm(t));
-          const isFollowing = (t) => ['following', 'mengikuti', 'diikuti', 'requested', 'diminta', 'dikirim', 'following back'].includes(norm(t));
+          const isFollowing = (t) => {
+            const n = norm(t);
+            return ['following','mengikuti','diikuti','requested','diminta','dikirim','following back','meminta'].includes(n)
+              || n.startsWith('mengikuti') || n.startsWith('diikuti') || n.startsWith('requested') || n.startsWith('diminta');
+          };
+          const isFollow = (t) => {
+            const n = norm(t);
+            if (isFollowing(t)) return false;
+            return n === 'follow' || n === 'ikuti' || n === 'follow back' || n === 'ikuti balik' || n.startsWith('ikuti balik');
+          };
           const buttons = Array.from(document.querySelectorAll('button, div[role="button"]'));
           const followBtn = buttons.find(b => isFollow(b.innerText));
           const followingBtn = buttons.find(b => isFollowing(b.innerText));
@@ -436,7 +444,11 @@ async function runWorker() {
 
           const after = await page.evaluate(() => {
             const norm = (s) => (s || '').trim().toLowerCase().replace(/\s+/g, ' ');
-            const isFollowing = (t) => ['following','mengikuti','diikuti','requested','diminta','dikirim','following back'].includes(norm(t));
+            const isFollowing = (t) => {
+              const n = norm(t);
+              return ['following','mengikuti','diikuti','requested','diminta','dikirim','following back','meminta'].includes(n)
+                || n.startsWith('mengikuti') || n.startsWith('diikuti') || n.startsWith('requested') || n.startsWith('diminta');
+            };
             const buttons = Array.from(document.querySelectorAll('button, div[role="button"]'));
             const followingBtn = buttons.find(b => isFollowing(b.innerText));
             return { hasFollowing: !!followingBtn, followingText: followingBtn ? followingBtn.innerText.trim() : null };
@@ -472,7 +484,25 @@ async function runWorker() {
               continue;
             }
           }
-          r.error = 'NO_FOLLOW_BUTTON';
+          const diag = await page.evaluate(() => {
+            const norm = (s) => (s || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+            const buttons = Array.from(document.querySelectorAll('button, div[role="button"], a[role="link"]'))
+              .map(b => norm(b.innerText)).filter(Boolean).slice(0, 12);
+            const body = (document.body?.innerText || '').toLowerCase();
+            return {
+              url: location.href,
+              title: document.title,
+              buttons,
+              hasLogin: body.includes('log in') || body.includes('masuk') || body.includes('login'),
+              hasNotFound: body.includes("sorry, this page isn't available") || body.includes('halaman ini tidak tersedia') || body.includes('page isn\'t available'),
+            };
+          }).catch(() => ({ url: '', title: '', buttons: [], hasLogin: false, hasNotFound: false }));
+          const hints = [];
+          if (diag.hasLogin) hints.push('page_shows_login');
+          if (diag.hasNotFound) hints.push('profile_not_found');
+          if (diag.buttons.length) hints.push('buttons=' + diag.buttons.join('|'));
+          r.error = 'NO_FOLLOW_BUTTON' + (hints.length ? ' [' + hints.join('; ') + ']' : '');
+          r.pageUrl = diag.url || null;
         }
 
         // check on pr.social
